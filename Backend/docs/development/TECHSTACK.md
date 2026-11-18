@@ -172,19 +172,33 @@ Actuator와 Prometheus의 로컬 메트릭 수집 연결은 완료됐다. Redis 
 
 | 구분 | 기술 | 용도 | 선정 이유 |
 | --- | --- | --- | --- |
-| Cloud | AWS | 인프라 환경 | EC2 등 운영 자원을 관리한다. |
-| Compute | EC2 | 애플리케이션 서버 | Docker 기반 배포와 서버 운영 구성을 직접 학습하고 제어할 수 있다. |
+| Cloud | Oracle Cloud Infrastructure(OCI) | 인프라 환경 | Always Free 범위에서 앱 서버를 운영해 비용을 줄인다. |
+| Compute | OCI Ampere A1 VM(`VM.Standard.A1.Flex`, ARM64) | 애플리케이션 서버 | Docker 기반 단일 VM으로 운영한다. 초기 후보는 2 OCPU·12GB이며 계정의 무료 한도와 실제 부하를 확인한다. |
 | Database | Supabase Postgres | 운영 DB | 자동 백업, 복구 및 관리형 PostgreSQL 환경을 사용한다. |
 | Storage | Supabase Storage | DROP 이미지 저장 | 서명 업로드 URL을 지원하고, 공개 버킷 URL로 별도 CDN 없이 조회하며, 버킷 단위로 MIME·크기 제한을 걸 수 있다. |
-| In-memory Store | Aiven Valkey(관리형, TLS) | 운영 Redis | EC2 컨테이너 Redis 대신 외부 관리형으로 둬 인스턴스를 여러 대로 늘려도 Refresh Token·인증코드 저장소를 공유한다. |
+| In-memory Store | Aiven Valkey(관리형, TLS) | 운영 Redis | VM 외부 관리형으로 둬 앱 서버 이전 중에도 Refresh Token·인증코드 저장소를 공유한다. |
 | Container | Docker | 애플리케이션 컨테이너화 | 개발·CI·운영 환경 차이를 줄인다. |
 | Container Management | Docker Compose | 컨테이너 실행 | Kubernetes 없이 애플리케이션과 운영 도구를 단순하게 관리한다. |
 | Reverse Proxy | Nginx | TLS 종료 및 트래픽 전환 | 외부 요청을 애플리케이션으로 전달하고 Blue/Green 포트 전환에 사용한다. |
 | Container Registry | GHCR | Docker 이미지 저장 | GitHub Actions와 권한 및 배포 흐름을 연계한다. |
-| Secrets | AWS Systems Manager Parameter Store | 환경변수·비밀값 관리 | DB 비밀번호, PG Secret Key, SMTP 계정 정보, Supabase Secret Key가 저장소 및 이미지에 포함되는 것을 방지한다. |
-| DNS / TLS | sslip.io(무료 매직 DNS) + Let's Encrypt(certbot) | 도메인·인증서 | 도메인 구매 없이 EC2 EIP 기반 공개 호스트명(`<EIP>.sslip.io`)으로 Let's Encrypt 인증서를 발급해 Nginx에 HTTPS를 적용한다(ACM은 ALB/CloudFront 전용이라 단일 EC2 구성에는 적용할 수 없다). 정식 도메인 확보 시 전환한다. |
+| Secrets | OCI VM의 배포 전용 `.env` | 환경변수·비밀값 주입 | 기존 Compose의 `env_file`을 사용한다. 배포 사용자만 읽도록 권한을 `600`으로 제한하고 저장소·이미지·로그에 포함하지 않는다. AWS Parameter Store의 기존 값을 안전하게 이관한다. |
+| DNS / TLS | sslip.io(무료 매직 DNS) + Let's Encrypt(certbot) | 도메인·인증서 | OCI 공개 IPv4 기반 호스트명(`<PUBLIC_IP>.sslip.io`)으로 인증서를 발급해 Nginx에 HTTPS를 적용한다. IP가 바뀌면 호스트명·인증서·외부 연동 주소를 갱신한다. 정식 도메인 확보 시 전환한다. |
 
 Supabase Postgres를 기본 운영 DB로 사용하고, DROP 이미지 저장소도 같은 Supabase의 Storage로 확정한다. 비용이나 운영 일정 때문에 다른 관리형 PostgreSQL(RDS, Neon 등)을 검토할 수 있지만, 같은 역할의 서비스를 동시에 사용하지 않고 배포 전 하나로 확정한다.
+
+### 4.2.1 OCI 이전 범위 및 준비 절차
+
+2026-11-17 기준 목표 배포 환경을 EC2에서 OCI Always Free A1 VM으로 변경한다. OCI 계정·VM은 아직 생성하지 않았으며 이전 완료를 의미하지 않는다. Supabase Postgres·Storage와 Aiven Valkey는 유지하고 앱 서버만 이전한다. 운영 DB 스키마와 Flyway 마이그레이션은 변경하지 않는다.
+
+1. [Oracle Cloud Free Tier](https://www.oracle.com/cloud/free/)에서 계정을 생성한다. 홈 리전은 기존 Supabase·Aiven 리전과 한국 사용자 지연을 함께 고려해 선택한다. 무료 Compute는 홈 리전에 생성해야 하므로 가입 전에 선택을 확인한다.
+2. Compute 인스턴스 생성에서 Always Free 대상 Ubuntu ARM64 이미지와 `VM.Standard.A1.Flex`를 선택한다. 초기 후보는 2 OCPU·12GB, 부트 볼륨 50GB다. 체험 크레딧으로 결제되는 유료 자원을 무료 자원으로 간주하지 않고, 생성 전에 계정 전체 사용량과 무료 한도를 확인한다.
+3. 인터넷 게이트웨이·경로가 있는 공개 서브넷과 공개 IPv4를 구성한다. SSH 공개키를 등록하고 개인키는 로컬에서 보관한다. 관리 SSH(22)는 관리자 IP로 제한하고 HTTP/HTTPS(80/443)를 허용한다. 앱 포트 8080/8081은 기존 Compose처럼 루프백으로만 바인딩한다. GitHub Actions SSH 접근은 자동 배포 구성 시 별도로 설계한다.
+4. VM에 Docker Engine·Compose 플러그인·Nginx·certbot을 설치하고 OCI 네트워크 규칙과 OS 방화벽을 함께 확인한다. 기존 `Backend/deploy/` 구성을 이관하고 `.env`를 권한 `600`으로 설치한다. SSH 배포는 기존 forced command 제한을 유지한다.
+5. GHCR에 ARM64 실행 가능한 이미지를 게시한다. EC2 복귀를 위해 기존 서버 아키텍처도 확인하고 해당 이미지를 함께 유지한다. GitHub Actions의 배포 대상·SSH 키를 OCI용으로 구성하되 검증 전 기존 EC2 자동 배포 대상을 교체하지 않는다.
+6. 새 주소의 HTTPS, CORS·쿠키·CSRF, OAuth 콜백, 프론트 API 주소 및 결제 리다이렉트를 확인한다. Supabase·Aiven의 연결 허용 정책과 TLS를 확인하고 DB·Valkey 왕복 지연, 로그인·토큰 재발급·주문·결제·SSE·Blue/Green 배포를 검증한다.
+7. 검증 후 트래픽과 자동 배포 대상을 전환한다. 기존 EC2는 안정화 및 복귀 가능 여부 확인 후 정리한다. 두 서버를 같은 DB에 연결하는 동안 배치도 동작하므로 테스트 주문과 메일 발송을 통제한다. 단일 서버 SSE 신호는 서버 간 공유되지 않아 병행 운영을 다중 서버 서비스로 취급하지 않는다.
+
+무료 자원과 운영 제약은 [Oracle Always Free 공식 문서](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)를 기준으로 확인한다. 확인일 기준 A1 무료 한도는 월 1,500 OCPU 시간·9,000 GB 시간(무료 계정 기준 총 2 OCPU·12GB), 부트·블록 볼륨 합계 200GB다. 자원 부족으로 VM 생성이 실패할 수 있고, 7일간 CPU·네트워크·메모리 사용량이 문서의 유휴 조건을 모두 만족하면 무료 VM이 회수될 수 있다. 외부 DB 유지와 배포 설정 보관으로 재구축을 준비하며, 계정 무료 한도와 정책 변경을 운영 중에도 확인한다.
 
 ### 4.3 이메일 발송
 
@@ -200,7 +214,7 @@ LOCAL 회원가입의 이메일 인증 코드(`MEMBER_AUTH.md` 1.2절)는 SMTP�
 
 - Gmail을 MVP에 사용하는 이유: 비용이 없고 도메인·DNS 설정 없이 바로 사용할 수 있다.
 - Gmail의 알려진 한계: 하루 약 500통으로 발송이 제한되고, 비정상 활동으로 판단되면 계정이 잠겨 회원가입이 멈출 수 있다. 발신 주소가 `@gmail.com`으로 표시되며, 앱 비밀번호 방식은 앞으로 막힐 수 있다.
-- SES 전환 방법: SES의 SMTP 창구로 전환하면 환경변수만 바꾼다. SES API로 전환하면 API 구현체를 추가하고 설정을 바꾸며, EC2 인스턴스 역할(IAM Role)을 사용해 보관할 SMTP 계정 정보를 없앤다.
+- SES 전환 방법: SES의 SMTP 창구로 전환하면 환경변수만 바꾼다. OCI에서도 SMTP 방식을 사용할 수 있다. SES API로 전환하려면 API 구현체와 AWS 인증 방식을 별도로 설계한다.
 - SES 전환 전에 팀 도메인을 확보해 DKIM·SPF·DMARC를 설정하고, 샌드박스 해제(프로덕션 전환)를 신청한다.
 - 발송은 트랜잭션 커밋 후 비동기로 처리하고, SMTP 연결·읽기·쓰기 타임아웃을 지정한다. SMTP 장애가 Actuator Health 결과에 영향을 주지 않도록 메일 헬스 체크는 사용하지 않는다.
 
@@ -215,7 +229,7 @@ Mock 결제(`PAYMENT.md` 1.1절)는 토스페이먼츠 **테스트 환경**으�
 
 - 토스페이먼츠를 사용하는 이유: 사업자 등록 없이 개발자센터 가입만으로 테스트 키를 받아 실제 PG와 같은 승인 흐름(결제 인증 → 서버 승인)과 오류 응답을 경험할 수 있다. 결제 테스트 내역과 API 로그를 개발자센터에서 확인할 수 있다.
 - 결제위젯 대신 결제창(API 개별 연동)을 사용하는 이유: 결제위젯의 상점 전용 키는 이용 계약이 필요해 테스트 단계에서는 문서용 공용 키만 쓸 수 있고, 공용 키로는 개발자센터에 결제 내역과 로그가 남지 않는다.
-- 클라이언트 키(`test_ck_`)와 시크릿 키(`test_sk_`)는 같은 세트로 사용한다. 시크릿 키는 서버에서만 쓰고 환경변수(`TOSS_SECRET_KEY`)로 주입하며, 저장소·이미지·로그에 남기지 않는다. 배포 환경에서는 Parameter Store로 관리한다.
+- 클라이언트 키(`test_ck_`)와 시크릿 키(`test_sk_`)는 같은 세트로 사용한다. 시크릿 키는 서버에서만 쓰고 환경변수(`TOSS_SECRET_KEY`)로 주입하며, 저장소·이미지·로그에 남기지 않는다. OCI 배포 환경에서는 4.2절의 배포 전용 `.env`로 주입한다.
 - 결제 승인 API는 트랜잭션 밖에서 호출하고 연결·응답 타임아웃을 지정한다. 타임아웃·응답 유실은 실패로 단정하지 않고 결제 조회 API로 상태를 확인한다.
 - 오류 시나리오는 테스트 환경 전용 `TossPayments-Test-Code` 헤더로 재현할 수 있다.
 
@@ -224,7 +238,7 @@ Mock 결제(`PAYMENT.md` 1.1절)는 토스페이먼츠 **테스트 환경**으�
 | 구분 | 기술 | 용도 | 선정 이유 |
 | --- | --- | --- | --- |
 | CI/CD | GitHub Actions | 빌드·테스트·배포 자동화 | Pull Request와 `main`·`deploy` 브랜치 흐름에 빌드 및 테스트를 연결한다. |
-| Deployment | EC2 + Docker Compose | 컨테이너 실행 | GHCR 이미지를 내려받아 일관된 방식으로 실행한다. |
+| Deployment | OCI A1 VM + Docker Compose | 컨테이너 실행 | ARM64 GHCR 이미지를 내려받아 일관된 방식으로 실행한다. |
 | Strategy | Blue/Green | 배포 중 트래픽 전환 | 신규 컨테이너 검증 후 Nginx upstream을 전환하여 중단 시간을 줄인다. |
 | Health Check | Actuator Health | 배포 성공 검증 | 신규 인스턴스가 정상 상태일 때만 트래픽을 전환한다. |
 | Registry | GHCR | 이미지 버전 관리 | 커밋 SHA 또는 릴리스 태그로 배포 버전을 추적한다. |
@@ -238,9 +252,10 @@ Mock 결제(`PAYMENT.md` 1.1절)는 토스페이먼츠 **테스트 환경**으�
 | 빌드 캐시 | 완료 | GitHub Actions cache backend를 BuildKit 캐시로 사용한다. |
 | `main`·`deploy` CI | 완료 | 두 브랜치 대상 PR과 통합 후 푸시에서 PostgreSQL 서비스를 사용한 Gradle 테스트와 Docker 이미지 빌드를 검증한다. |
 | EC2 자동 배포 | 완료 | GHCR 게시 후 CI가 SSH(forced command로 `deploy.sh`만 허용)로 EC2에 접속해 실행한다(GR-123). |
+| OCI 이전 | 준비 중 | 계정·A1 VM 생성, ARM64 이미지 게시, 비밀값 이관, HTTPS·외부 연동 검증과 자동 배포 대상 전환이 남아 있다(4.2.1절). |
 | Health Check·Blue/Green | 완료 | `deploy.sh`가 Actuator Health 확인 후 Nginx upstream을 전환한다(GR-121). |
 
-현재 워크플로는 이미지 게시와 운영 서버 배포(`deploy.sh` 실행)까지 수행한다. 단일 EC2 Blue/Green은 배포 중단 시간을 줄이는 전략일 뿐 EC2 자체 장애를 방지하는 고가용성 구성은 아니다.
+현재 워크플로는 이미지 게시와 기존 EC2 배포(`deploy.sh` 실행)까지 수행한다. OCI 전환 전까지 `EC2_HOST`·`EC2_USER`·`EC2_SSH_KEY`를 사용하며 ARM64 플랫폼을 명시하지 않는다. 목표 구성과 현재 구현을 구분하고 OCI 검증 후 전환한다. 단일 VM Blue/Green은 배포 중단 시간을 줄이는 전략일 뿐 VM 자체 장애를 방지하는 고가용성 구성은 아니다.
 
 ### 5.2 브랜치 통합 흐름
 
