@@ -475,7 +475,7 @@ Set-Cookie: refresh_token=<new-token>; HttpOnly; Secure; SameSite=Lax; Path=/api
 - 새 Refresh Token은 로그인 때 시작한 세션을 이어받는다. 재발급할 때마다 비활동 만료는 다시 시작되지만 로그인 시점 기준의 절대 만료는 늘어나지 않는다. `refresh-ttl`은 둘 중 먼저 오는 시각까지 남은 초이며, 절대 만료가 지난 세션은 재발급하지 않는다.
 - 재발급할 때 회원 상태와 권한을 다시 확인한다. 계정이 `ACTIVE`가 아니면 거부하고 그 세션의 Refresh Token을 폐기한다. 판매자 승인·취소는 새 Access Token의 권한에 반영된다.
 - 같은 Refresh Token으로 동시에 요청하면 하나만 성공하고 나머지는 `INVALID_TOKEN`이다.
-- 이미 교체된 Refresh Token이 다시 사용되면 탈취로 보고 그 세션의 Refresh Token을 폐기한다. 단, 교체 직후 짧은 유예 시간(서버 설정, 기본 10초) 안의 재사용은 여러 탭의 동시 재발급으로 보고 세션을 유지한 채 요청만 거부한다.
+- 이미 교체된 Refresh Token이 다시 사용되면 요청을 `INVALID_TOKEN`으로 거부하고 그 세션의 현재 Refresh Token을 폐기한다. 재사용 유예의 기본값(`grab.auth.refresh-token.reuse-grace`)은 `0s`다. 운영 설정에서 양수로 지정하면 교체 후 유예 시간 안의 재사용 요청은 거부하고 세션은 유지한다.
 - 재발급은 `XSRF-TOKEN`을 새로 발급하지 않는다.
 
 **오류 코드:**
